@@ -12,7 +12,6 @@ __author__ = 'OBGP'
 import copy
 import json
 import logging
-import nltk
 import os
 import requests
 import sys
@@ -31,6 +30,7 @@ from bgp.modules.terms import (
     UrlExtractorModule,
     WordFreqModule,
     CopyrightPageDetectorModule,
+    ChapterPageDetectorModule,
     PageTypeProcessor,
     BackpageIsbnExtractorModule
 )
@@ -47,12 +47,6 @@ s3_keys = get_config().get('s3')
 
 IA = ia.get_session(s3_keys)
 ia.get_item = IA.get_item
-
-try:
-    nltk.data.find('tokenizers/punkt')
-except LookupError:
-    print('Downloading Punkt Tokenizer...')
-    nltk.download('punkt')
 
 def _memoize_xml(self):
     if not hasattr(self, '_xml'):
@@ -144,12 +138,12 @@ class Sequencer:
             meta['sequence_time'] = self.sequence_time
             meta['source'] = {
                 'xml': {
-                    'time': self.book.xml_time,
-                    'bytes': self.book.xml_bytes
+                    'time': getattr(self.book, 'xml_time', None),
+                    'bytes': getattr(self.book, 'xml_bytes', None),
                 },
                 'txt': {
-                    'time': self.book.plaintext_time,
-                    'bytes': self.book.plaintext_bytes
+                    'time': getattr(self.book, 'plaintext_time', None),
+                    'bytes': getattr(self.book, 'plaintext_bytes', None),
                 }
             }
             meta['version'] = get_software_version()
@@ -159,6 +153,9 @@ class Sequencer:
             return data
 
     def __init__(self, pipeline):
+        """
+        :param dict pipeline
+        """
         self.pipeline = pipeline
 
     def sequence(self, book):
@@ -177,8 +174,8 @@ class Sequencer:
                 raise Exception('Connection error retrieving metadata for - ' + book)
                 logging.error('Connection error retrieving metadata for - ' + book)
             if sq.book.exists:
-                for p in sq.pipeline:
-                    sq.pipeline[p].run(sq.book)
+                for processor in sq.pipeline:
+                    sq.pipeline[processor].run(sq.book)
                 sequence_toc = time.perf_counter()
                 sq.sequence_time = round(sequence_toc - sequence_tic, 3)
                 return sq
@@ -203,9 +200,12 @@ class Sequencer:
                       secret_key=s3_keys['secret'])
 
 DEFAULT_SEQUENCER = Sequencer({
+    '3gram': NGramProcessor(modules={
+        '3grams': WordFreqModule()
+    }, n=3, threshold=2, stop_words=None),
     '2gram': NGramProcessor(modules={
         '2grams': WordFreqModule()
-    }, n=2, threshold=2, stop_words=STOP_WORDS),
+    }, n=2, threshold=3, stop_words=STOP_WORDS),
     '1gram': NGramProcessor(modules={
         '1grams': WordFreqModule(),
         'urls': UrlExtractorModule()
